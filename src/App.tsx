@@ -1,9 +1,9 @@
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { EventApi, EventSourceInput } from "@fullcalendar/core";
 import EventDialog from "./EventDialog";
-import SignIn from "./SignIn";
+import SignInPage, { SignInDialog } from "./SignIn";
 import {
   ConflictError,
   GROUPS,
@@ -34,8 +34,25 @@ type DialogState = { original: CalendarEvent | null; initial: CalendarEvent } | 
 
 const isSignInPage = /\/edit\/?$/.test(window.location.pathname);
 
+function Header({ action }: { action?: ReactNode }) {
+  return (
+    <header className="relative flex shrink-0 items-center justify-center pb-2 pt-4 sm:pb-8 sm:pt-8">
+      <h1 className="text-2xl font-bold sm:text-3xl">Youth Calendar</h1>
+      {action ? <div className="absolute bottom-2 right-0 top-4 flex items-center sm:bottom-8 sm:top-8">{action}</div> : null}
+    </header>
+  );
+}
+
 export default function App() {
-  return isSignInPage ? <SignIn /> : <Calendar />;
+  if (isSignInPage) {
+    return (
+      <>
+        <Header />
+        <SignInPage />
+      </>
+    );
+  }
+  return <Calendar />;
 }
 
 /** Arrived from the sign-in page? Start in edit mode, and tidy the URL. */
@@ -54,6 +71,7 @@ function Calendar() {
   const [canEdit, setCanEdit] = useState(false);
   const [editing, setEditing] = useState(false);
   const [dialog, setDialog] = useState<DialogState>(null);
+  const [signingIn, setSigningIn] = useState(false);
 
   useEffect(() => {
     fetchEvents().then(setSnapshot, () => setLoadError(true));
@@ -148,113 +166,119 @@ function Calendar() {
     textColor: "#ffffff",
   }));
 
+  const editButton = (
+    <button
+      type="button"
+      onClick={() => {
+        setTooltip(null);
+        if (editing) setEditing(false);
+        else if (canEdit) setEditing(true);
+        else setSigningIn(true);
+      }}
+      className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700"
+    >
+      {editing ? "Done" : "Edit"}
+    </button>
+  );
+
   return (
     <>
-      {loadError ? (
-        <p className="mb-2 text-center text-sm text-red-600">Couldn't load events. Try refreshing.</p>
-      ) : null}
-      {canEdit ? (
-        <div className="mb-2 flex flex-wrap items-center justify-end gap-3">
-          {editing ? (
-            <>
-              <p className="mr-auto text-sm text-slate-600">
-                Click an event to change it, or the <strong>+</strong> on a day to add one.
-              </p>
-              <button type="button" onClick={signOut} className="text-sm text-slate-600 underline">
-                Sign out
-              </button>
-              <button
-                type="button"
-                onClick={() => setEditing(false)}
-                className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700"
-              >
-                Done editing
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setTooltip(null);
-                setEditing(true);
-              }}
-              className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700"
-            >
-              Edit events
+      <Header action={editButton} />
+      <div className="min-h-0 flex-1 sm:flex-none">
+        {loadError ? (
+          <p className="mb-2 text-center text-sm text-red-600">Couldn't load events. Try refreshing.</p>
+        ) : null}
+        {editing ? (
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <p className="text-sm text-slate-600">
+              Click an event to change it, or the <strong>+</strong> on a day to add one.
+            </p>
+            <button type="button" onClick={signOut} className="text-sm text-slate-600 underline">
+              Sign out
             </button>
-          )}
+          </div>
+        ) : null}
+        <div className={`youth-calendar${editing ? " editing" : ""}`}>
+          <FullCalendar
+            plugins={[dayGridPlugin]}
+            initialView="dayGridMonth"
+            timeZone="America/Denver"
+            fixedWeekCount={false}
+            showNonCurrentDates={false}
+            headerToolbar={{
+              left: "prev",
+              center: "title",
+              right: "next",
+            }}
+            eventDidMount={(info) => {
+              info.el.style.cursor = "pointer";
+            }}
+            dayCellDidMount={(info) => {
+              // A "+" at the bottom of each day; CSS shows it only in edit mode.
+              const date = info.el.dataset.date;
+              const frame = info.el.querySelector(".fc-daygrid-day-frame");
+              if (info.isDisabled || !date || !frame) return;
+              const add = document.createElement("button");
+              add.type = "button";
+              add.className = "day-add";
+              add.textContent = "+";
+              add.setAttribute("aria-label", `Add event on ${date}`);
+              add.addEventListener("click", (e) => {
+                e.stopPropagation();
+                setDialog({ original: null, initial: { title: "", start: date, groups: [] } });
+              });
+              frame.appendChild(add);
+            }}
+            eventClick={(info) => {
+              info.jsEvent.preventDefault();
+
+              if (editing) {
+                const date = info.event.extendedProps.date as string;
+                const original = snapshot.events.find((e) => e.start === date && e.title === info.event.title);
+                if (original) setDialog({ original, initial: original });
+                return;
+              }
+
+              const rect = info.el.getBoundingClientRect();
+              const tooltipWidth = 260;
+              const horizontalPadding = 12;
+              const maxX = window.innerWidth - tooltipWidth - horizontalPadding;
+              const desiredX = rect.left + rect.width / 2 - tooltipWidth / 2;
+              const x = Math.max(horizontalPadding, Math.min(desiredX, maxX));
+
+              const y = Math.max(8, rect.top - 12);
+
+              setTooltip({
+                text: getEventDetails(info.event),
+                x,
+                y,
+              });
+            }}
+            eventSources={eventSources}
+          />
         </div>
-      ) : null}
-      <div className={`youth-calendar${editing ? " editing" : ""}`}>
-        <FullCalendar
-          plugins={[dayGridPlugin]}
-          initialView="dayGridMonth"
-          timeZone="America/Denver"
-          fixedWeekCount={false}
-          showNonCurrentDates={false}
-          headerToolbar={{
-            left: "prev",
-            center: "title",
-            right: "next",
-          }}
-          eventDidMount={(info) => {
-            info.el.style.cursor = "pointer";
-          }}
-          dayCellDidMount={(info) => {
-            // A "+" at the bottom of each day; CSS shows it only in edit mode.
-            const date = info.el.dataset.date;
-            const frame = info.el.querySelector(".fc-daygrid-day-frame");
-            if (info.isDisabled || !date || !frame) return;
-            const add = document.createElement("button");
-            add.type = "button";
-            add.className = "day-add";
-            add.textContent = "+";
-            add.setAttribute("aria-label", `Add event on ${date}`);
-            add.addEventListener("click", (e) => {
-              e.stopPropagation();
-              setDialog({ original: null, initial: { title: "", start: date, groups: [] } });
-            });
-            frame.appendChild(add);
-          }}
-          eventClick={(info) => {
-            info.jsEvent.preventDefault();
-
-            if (editing) {
-              const date = info.event.extendedProps.date as string;
-              const original = snapshot.events.find((e) => e.start === date && e.title === info.event.title);
-              if (original) setDialog({ original, initial: original });
-              return;
-            }
-
-            const rect = info.el.getBoundingClientRect();
-            const tooltipWidth = 260;
-            const horizontalPadding = 12;
-            const maxX = window.innerWidth - tooltipWidth - horizontalPadding;
-            const desiredX = rect.left + rect.width / 2 - tooltipWidth / 2;
-            const x = Math.max(horizontalPadding, Math.min(desiredX, maxX));
-
-            const y = Math.max(8, rect.top - 12);
-
-            setTooltip({
-              text: getEventDetails(info.event),
-              x,
-              y,
-            });
-          }}
-          eventSources={eventSources}
-        />
+        {tooltip ? (
+          <div
+            data-role="event-tooltip"
+            className="pointer-events-auto fixed z-50 w-[260px] -translate-y-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-lg"
+            style={{
+              left: `${tooltip.x}px`,
+              top: `${tooltip.y}px`,
+            }}
+          >
+            {tooltip.text}
+          </div>
+        ) : null}
       </div>
-      {tooltip ? (
-        <div
-          data-role="event-tooltip"
-          className="pointer-events-auto fixed z-50 w-[260px] -translate-y-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-lg"
-          style={{
-            left: `${tooltip.x}px`,
-            top: `${tooltip.y}px`,
+      {signingIn ? (
+        <SignInDialog
+          onSuccess={() => {
+            setSigningIn(false);
+            setCanEdit(true);
+            setEditing(true);
           }}
-        >
-          {tooltip.text}
-        </div>
+          onClose={() => setSigningIn(false)}
+        />
       ) : null}
       {dialog ? (
         <EventDialog
