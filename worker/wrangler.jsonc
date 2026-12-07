@@ -2,13 +2,24 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "youth-calendar-api",
   "main": "src/index.ts",
+  "account_id": "134992a953409ace90593eea2ca21fc1",
   "compatibility_date": "2026-11-01",
   "observability": { "enabled": true },
+  "workers_dev": false,
+  "routes": [{ "pattern": "youth-calendar.afton2ndward.com", "custom_domain": true }],
+  // The built site. Requests outside /api/ are served straight from here;
+  // unknown paths (like /edit) get index.html.
+  "assets": {
+    "directory": "../dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
   "vars": {
     "GITHUB_REPO": "heyitsjames/youth-calendar",
     "GITHUB_BRANCH": "master",
     "EVENTS_PATH": "public/events.json",
-    "ALLOWED_ORIGINS": "https://heyitsjames.github.io,http://localhost:5173,http://localhost:4173"
+    "ALLOWED_ORIGINS": "https://youth-calendar.afton2ndward.com,http://localhost:5173,http://localhost:4173"
   }
   // Secrets (not in this file): EDIT_PASSWORD, GITHUB_TOKEN
 }

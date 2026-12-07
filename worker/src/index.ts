@@ -1,14 +1,17 @@
 /**
- * Youth Calendar API.
+ * Youth Calendar: serves the site (from ../dist) and its API.
  *
- * GET  /events  -> current events.json from the GitHub repo
- * POST /login   -> 204 if the password is correct, 401 otherwise
- * PUT  /events  -> replace events.json (password required); commits to the repo
+ * GET  /api/events  -> current events.json from the GitHub repo
+ * POST /api/login   -> 204 if the password is correct, 401 otherwise
+ * PUT  /api/events  -> replace events.json (password required); commits to the repo
+ *
+ * Everything else is the built site; Cloudflare serves it without running this code.
  *
  * Secrets (set with `wrangler secret put`): EDIT_PASSWORD, GITHUB_TOKEN
  */
 
 export interface Env {
+  ASSETS: Fetcher;
   EDIT_PASSWORD: string;
   GITHUB_TOKEN: string;
   GITHUB_REPO: string; // "owner/name"
@@ -44,7 +47,9 @@ export default {
 
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
 
-    const { pathname } = new URL(request.url);
+    const url = new URL(request.url);
+    if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
+    const pathname = url.pathname.slice("/api".length);
 
     try {
       if (pathname === "/events" && request.method === "GET") {

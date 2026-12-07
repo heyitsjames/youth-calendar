@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build && mkdir -p dist/edit && cp dist/index.html dist/edit/index.html",
+    "build": "tsc -b && vite build",
+    "deploy": "npm run build && cd worker && npx wrangler deploy",
     "lint": "eslint .",
     "preview": "vite preview"
   },

@@ -14,8 +14,8 @@ export type CalendarEvent = {
   groups: GroupId[];
 };
 
-const API_URL =
-  import.meta.env.VITE_EVENTS_API ?? "https://youth-calendar-api.rasmussen-technical-advisory.workers.dev";
+// Same site as the calendar. In local dev, Vite forwards /api (see vite.config.ts).
+const API_URL = "/api";
 
 export type EventsSnapshot = {
   events: CalendarEvent[];
