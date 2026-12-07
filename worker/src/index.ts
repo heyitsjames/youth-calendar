@@ -29,16 +29,17 @@ export default {
       ? {
           "Access-Control-Allow-Origin": origin,
           "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
-          "Access-Control-Allow-Headers": "Content-Type, Authorization",
+          "Access-Control-Allow-Headers": "Content-Type, Authorization, If-Match",
+          "Access-Control-Expose-Headers": "ETag",
           "Access-Control-Max-Age": "86400",
           Vary: "Origin",
         }
       : { Vary: "Origin" };
 
-    const json = (body: unknown, status = 200) =>
+    const json = (body: unknown, status = 200, extra: Record<string, string> = {}) =>
       new Response(JSON.stringify(body), {
         status,
-        headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "no-store" },
+        headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "no-store", ...extra },
       });
 
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
@@ -47,8 +48,8 @@ export default {
 
     try {
       if (pathname === "/events" && request.method === "GET") {
-        const { events } = await readEvents(env);
-        return json(events);
+        const { events, sha } = await readEvents(env);
+        return json(events, 200, { ETag: `"${sha}"` });
       }
 
       if (pathname === "/login" && request.method === "POST") {
@@ -68,9 +69,13 @@ export default {
         const validated = validateEvents(body);
         if (typeof validated === "string") return json({ error: validated }, 400);
 
-        const { sha } = await readEvents(env);
-        await writeEvents(env, validated, sha);
-        return json(validated);
+        // If-Match carries the version the editor started from. GitHub rejects
+        // the write if the file changed since, so nobody's edit is overwritten.
+        const ifMatch = request.headers.get("If-Match")?.replace(/^W\//, "").replace(/"/g, "");
+        const baseSha = ifMatch || (await readEvents(env)).sha;
+        const newSha = await writeEvents(env, validated, baseSha);
+        if (newSha === null) return json({ error: "The calendar changed since you loaded it" }, 409);
+        return json(validated, 200, { ETag: `"${newSha}"` });
       }
 
       return json({ error: "Not found" }, 404);
@@ -141,7 +146,8 @@ async function readEvents(env: Env): Promise<{ events: CalendarEvent[]; sha: str
   return { events: JSON.parse(new TextDecoder().decode(bytes)), sha: data.sha };
 }
 
-async function writeEvents(env: Env, events: CalendarEvent[], sha: string) {
+/** Returns the new file sha, or null if `sha` is no longer the latest version. */
+async function writeEvents(env: Env, events: CalendarEvent[], sha: string): Promise<string | null> {
   const text = JSON.stringify(events, null, 2) + "\n";
   const bytes = new TextEncoder().encode(text);
   let binary = "";
@@ -157,6 +163,8 @@ async function writeEvents(env: Env, events: CalendarEvent[], sha: string) {
       branch: env.GITHUB_BRANCH,
     }),
   });
-  if (res.status === 409) throw new Error("Someone else saved at the same time. Reload and try again.");
+  if (res.status === 409 || res.status === 422) return null;
   if (!res.ok) throw new Error(`GitHub write failed (${res.status})`);
+  const data = (await res.json()) as { content: { sha: string } };
+  return data.content.sha;
 }

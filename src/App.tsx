@@ -2,8 +2,20 @@ import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import { useEffect, useState } from "react";
 import type { EventApi, EventSourceInput } from "@fullcalendar/core";
-import Editor from "./Editor";
-import { GROUPS, fetchEvents, getStoredPassword, login, setStoredPassword, type CalendarEvent } from "./events";
+import EventDialog from "./EventDialog";
+import SignIn from "./SignIn";
+import {
+  ConflictError,
+  GROUPS,
+  fetchEvents,
+  getStoredPassword,
+  login,
+  sameEvent,
+  saveEvents,
+  setStoredPassword,
+  type CalendarEvent,
+  type EventsSnapshot,
+} from "./events";
 
 function getEventDetails(event: EventApi) {
   const sourceId = event.source?.id ?? "unknown";
@@ -17,30 +29,47 @@ type TooltipState = {
   y: number;
 } | null;
 
-const isEditPage = /\/edit\/?$/.test(window.location.pathname);
+/** The event being edited (original is null when adding a new one). */
+type DialogState = { original: CalendarEvent | null; initial: CalendarEvent } | null;
+
+const isSignInPage = /\/edit\/?$/.test(window.location.pathname);
 
 export default function App() {
-  return isEditPage ? <Editor /> : <Calendar />;
+  return isSignInPage ? <SignIn /> : <Calendar />;
+}
+
+/** Arrived from the sign-in page? Start in edit mode, and tidy the URL. */
+function takeStartEditingFlag() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has("edit")) return false;
+  url.searchParams.delete("edit");
+  window.history.replaceState(null, "", url);
+  return true;
 }
 
 function Calendar() {
   const [tooltip, setTooltip] = useState<TooltipState>(null);
-  const [events, setEvents] = useState<CalendarEvent[]>([]);
+  const [snapshot, setSnapshot] = useState<EventsSnapshot>({ events: [], version: null });
   const [loadError, setLoadError] = useState(false);
-
   const [canEdit, setCanEdit] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [dialog, setDialog] = useState<DialogState>(null);
 
   useEffect(() => {
-    fetchEvents().then(setEvents, () => setLoadError(true));
+    fetchEvents().then(setSnapshot, () => setLoadError(true));
   }, []);
 
-  // Show the Edit button only to someone who has signed in on this browser
+  // Editing is only offered to someone who has signed in on this browser
   // and whose password is still valid.
   useEffect(() => {
+    const startEditing = takeStartEditingFlag();
     const password = getStoredPassword();
     if (!password) return;
     login(password).then(
-      () => setCanEdit(true),
+      () => {
+        setCanEdit(true);
+        if (startEditing) setEditing(true);
+      },
       (err: Error) => {
         if (err.message === "Wrong password") setStoredPassword(null);
       },
@@ -64,11 +93,57 @@ function Calendar() {
     };
   }, []);
 
+  const signOut = () => {
+    setStoredPassword(null);
+    setCanEdit(false);
+    setEditing(false);
+  };
+
+  /**
+   * Save one change. The change is applied to the version we loaded; if someone
+   * else saved in the meantime, reload and apply it to theirs instead.
+   */
+  const commit = async (change: (events: CalendarEvent[]) => CalendarEvent[]) => {
+    const password = getStoredPassword();
+    try {
+      let result: EventsSnapshot;
+      try {
+        result = await saveEvents(password, change(snapshot.events), snapshot.version);
+      } catch (err) {
+        if (!(err instanceof ConflictError)) throw err;
+        const latest = await fetchEvents();
+        result = await saveEvents(password, change(latest.events), latest.version);
+      }
+      setSnapshot(result);
+    } catch (err) {
+      if (err instanceof Error && err.message === "Wrong password") {
+        signOut();
+        throw new Error("The editor password has changed. Sign in again at /edit.");
+      }
+      throw err;
+    }
+  };
+
+  const saveEvent = (original: CalendarEvent | null, updated: CalendarEvent) =>
+    commit((events) => {
+      const rest = original ? events.filter((e) => !sameEvent(e, original)) : [...events];
+      const existing = rest.find((e) => sameEvent(e, updated));
+      if (!existing) return [...rest, updated];
+      // Same title on the same day is one event: merge the groups.
+      return rest.map((e) =>
+        e === existing
+          ? { ...e, groups: GROUPS.map((g) => g.id).filter((id) => e.groups.includes(id) || updated.groups.includes(id)) }
+          : e,
+      );
+    });
+
+  const deleteEvent = (original: CalendarEvent) => commit((events) => events.filter((e) => !sameEvent(e, original)));
+
   const eventSources: EventSourceInput[] = GROUPS.map((g) => ({
     id: g.id,
-    events: events
+    events: snapshot.events
       .filter((e) => e.groups.includes(g.id))
-      .map((e) => ({ title: e.title, start: e.start })),
+      .map((e) => ({ title: e.title, start: e.start, extendedProps: { date: e.start } })),
     color: g.color,
     textColor: "#ffffff",
   }));
@@ -79,16 +154,38 @@ function Calendar() {
         <p className="mb-2 text-center text-sm text-red-600">Couldn't load events. Try refreshing.</p>
       ) : null}
       {canEdit ? (
-        <div className="mb-2 flex justify-end">
-          <a
-            href={`${import.meta.env.BASE_URL}edit/`}
-            className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700"
-          >
-            Edit events
-          </a>
+        <div className="mb-2 flex flex-wrap items-center justify-end gap-3">
+          {editing ? (
+            <>
+              <p className="mr-auto text-sm text-slate-600">
+                Click an event to change it, or the <strong>+</strong> on a day to add one.
+              </p>
+              <button type="button" onClick={signOut} className="text-sm text-slate-600 underline">
+                Sign out
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditing(false)}
+                className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700"
+              >
+                Done editing
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setTooltip(null);
+                setEditing(true);
+              }}
+              className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700"
+            >
+              Edit events
+            </button>
+          )}
         </div>
       ) : null}
-      <div className="youth-calendar">
+      <div className={`youth-calendar${editing ? " editing" : ""}`}>
         <FullCalendar
           plugins={[dayGridPlugin]}
           initialView="dayGridMonth"
@@ -103,8 +200,31 @@ function Calendar() {
           eventDidMount={(info) => {
             info.el.style.cursor = "pointer";
           }}
+          dayCellDidMount={(info) => {
+            // A "+" at the bottom of each day; CSS shows it only in edit mode.
+            const date = info.el.dataset.date;
+            const frame = info.el.querySelector(".fc-daygrid-day-frame");
+            if (info.isDisabled || !date || !frame) return;
+            const add = document.createElement("button");
+            add.type = "button";
+            add.className = "day-add";
+            add.textContent = "+";
+            add.setAttribute("aria-label", `Add event on ${date}`);
+            add.addEventListener("click", (e) => {
+              e.stopPropagation();
+              setDialog({ original: null, initial: { title: "", start: date, groups: [] } });
+            });
+            frame.appendChild(add);
+          }}
           eventClick={(info) => {
             info.jsEvent.preventDefault();
+
+            if (editing) {
+              const date = info.event.extendedProps.date as string;
+              const original = snapshot.events.find((e) => e.start === date && e.title === info.event.title);
+              if (original) setDialog({ original, initial: original });
+              return;
+            }
 
             const rect = info.el.getBoundingClientRect();
             const tooltipWidth = 260;
@@ -135,6 +255,16 @@ function Calendar() {
         >
           {tooltip.text}
         </div>
+      ) : null}
+      {dialog ? (
+        <EventDialog
+          key={dialog.original ? `${dialog.original.start}|${dialog.original.title}` : `new|${dialog.initial.start}`}
+          initial={dialog.initial}
+          isNew={!dialog.original}
+          onSave={(updated) => saveEvent(dialog.original, updated)}
+          onDelete={() => (dialog.original ? deleteEvent(dialog.original) : Promise.resolve())}
+          onClose={() => setDialog(null)}
+        />
       ) : null}
     </>
   );

@@ -9,6 +9,46 @@
 }
 
 @layer components {
+  /* "+" to add an event, at the bottom of each day. Edit mode only:
+     on hover with a mouse, always visible on touch screens. */
+  .youth-calendar .day-add {
+    display: none;
+    position: absolute;
+    bottom: 2px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 22px;
+    height: 22px;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9999px;
+    background: #0f172a;
+    color: #fff;
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    z-index: 5;
+  }
+
+  .youth-calendar .day-add:hover {
+    background: #334155;
+  }
+
+  .youth-calendar.editing .fc-daygrid-day-frame {
+    padding-bottom: 26px;
+  }
+
+  .youth-calendar.editing .fc-daygrid-day:hover .day-add,
+  .youth-calendar.editing .day-add:focus-visible {
+    display: flex;
+  }
+
+  @media (hover: none) {
+    .youth-calendar.editing .day-add {
+      display: flex;
+    }
+  }
+
   @media (max-width: 639px) {
     .youth-calendar .fc-view-harness {
       min-height: calc(100dvh - 7rem);
